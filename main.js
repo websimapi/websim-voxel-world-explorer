@@ -114,8 +114,7 @@ function placeBlock(x, y, z, material) {
 }
 
 // Improved collision detection
-const playerSize = new THREE.Vector3(0.8, 1.8, 0.8); // Slightly smaller than a block
-const groundTolerance = 0.01; // Small tolerance to prevent bouncing
+const playerSize = new THREE.Vector3(0.6, 1.8, 0.6); // Player should fit through 1-block gaps
 
 function isBlockAt(x, y, z) {
   const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
@@ -123,18 +122,24 @@ function isBlockAt(x, y, z) {
 }
 
 function checkVoxelCollision(position, size) {
-  const minX = Math.floor(position.x - size.x / 2);
-  const maxX = Math.floor(position.x + size.x / 2);
-  const minY = Math.floor(position.y - size.y / 2);
-  const maxY = Math.floor(position.y + size.y / 2);
-  const minZ = Math.floor(position.z - size.z / 2);
-  const maxZ = Math.floor(position.z + size.z / 2);
+  const halfSize = size.clone().multiplyScalar(0.5);
+  const min = position.clone().sub(halfSize);
+  const max = position.clone().add(halfSize);
   
-  for (let x = minX; x <= maxX; x++) {
-    for (let y = minY; y <= maxY; y++) {
-      for (let z = minZ; z <= maxZ; z++) {
+  // Check all blocks that could potentially intersect with the player's bounding box
+  for (let x = Math.floor(min.x); x <= Math.floor(max.x); x++) {
+    for (let y = Math.floor(min.y); y <= Math.floor(max.y); y++) {
+      for (let z = Math.floor(min.z); z <= Math.floor(max.z); z++) {
         if (isBlockAt(x, y, z)) {
-          return true;
+          // Check AABB collision with this specific block
+          const blockMin = new THREE.Vector3(x, y, z);
+          const blockMax = new THREE.Vector3(x + 1, y + 1, z + 1);
+          
+          if (min.x < blockMax.x && max.x > blockMin.x &&
+              min.y < blockMax.y && max.y > blockMin.y &&
+              min.z < blockMax.z && max.z > blockMin.z) {
+            return true;
+          }
         }
       }
     }
@@ -263,14 +268,15 @@ function animate() {
     
     if (direction.length() > 0) {
       direction.normalize();
-      // Apply camera rotation to movement direction
-      direction.applyEuler(new THREE.Euler(0, camera.rotation.y, 0));
+      // Apply camera rotation to movement direction (only Y rotation for FPS-style movement)
+      const euler = new THREE.Euler(0, controls.getObject().rotation.y, 0);
+      direction.applyEuler(euler);
     }
     
     // Check if we're on ground
     const groundHeight = getGroundHeight(camera.position.x, camera.position.z);
     const distanceToGround = camera.position.y - (groundHeight + playerSize.y / 2);
-    onGround = distanceToGround <= groundTolerance;
+    onGround = distanceToGround <= 0.01;
     
     // Apply gravity
     if (!onGround) {
@@ -287,43 +293,43 @@ function animate() {
       onGround = false;
     }
     
-    // Calculate movement for each axis separately
-    const currentPos = camera.position.clone();
+    // Handle movement with proper collision detection for each axis
+    const moveDistance = moveSpeed * delta;
     
     // X-axis movement
     if (Math.abs(direction.x) > 0) {
-      const newPos = currentPos.clone();
-      newPos.x += direction.x * moveSpeed * delta;
+      const testPos = camera.position.clone();
+      testPos.x += direction.x * moveDistance;
       
-      if (!checkVoxelCollision(newPos, playerSize)) {
-        camera.position.x = newPos.x;
+      if (!checkVoxelCollision(testPos, playerSize)) {
+        camera.position.x = testPos.x;
       }
     }
     
     // Z-axis movement  
     if (Math.abs(direction.z) > 0) {
-      const newPos = currentPos.clone();
-      newPos.z += direction.z * moveSpeed * delta;
+      const testPos = camera.position.clone();
+      testPos.z += direction.z * moveDistance;
       
-      if (!checkVoxelCollision(newPos, playerSize)) {
-        camera.position.z = newPos.z;
+      if (!checkVoxelCollision(testPos, playerSize)) {
+        camera.position.z = testPos.z;
       }
     }
     
-    // Y-axis movement (only when not on ground)
-    if (!onGround) {
-      const newPos = camera.position.clone();
-      newPos.y += velocity.y * delta;
+    // Y-axis movement (jumping/falling)
+    if (!onGround || velocity.y > 0) {
+      const testPos = camera.position.clone();
+      testPos.y += velocity.y * delta;
       
-      if (!checkVoxelCollision(newPos, playerSize)) {
-        camera.position.y = newPos.y;
+      if (!checkVoxelCollision(testPos, playerSize)) {
+        camera.position.y = testPos.y;
       } else {
-        // Hit something while moving up (ceiling) or down (ground)
+        // Collision detected on Y axis
         if (velocity.y > 0) {
-          // Hit ceiling
+          // Hit ceiling while going up
           velocity.y = 0;
-        } else {
-          // Hit ground
+        } else if (velocity.y < 0) {
+          // Hit ground while falling
           onGround = true;
           velocity.y = 0;
           const groundHeight = getGroundHeight(camera.position.x, camera.position.z);
