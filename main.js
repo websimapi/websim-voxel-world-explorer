@@ -115,6 +115,7 @@ function placeBlock(x, y, z, material) {
 
 // Improved collision detection
 const playerSize = new THREE.Vector3(0.8, 1.8, 0.8); // Slightly smaller than a block
+const groundTolerance = 0.01; // Small tolerance to prevent bouncing
 
 function isBlockAt(x, y, z) {
   const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
@@ -139,6 +140,23 @@ function checkVoxelCollision(position, size) {
     }
   }
   return false;
+}
+
+function getGroundHeight(x, z) {
+  let maxY = -Infinity;
+  const checkRadius = Math.ceil(playerSize.x / 2);
+  
+  for (let dx = -checkRadius; dx <= checkRadius; dx++) {
+    for (let dz = -checkRadius; dz <= checkRadius; dz++) {
+      for (let y = Math.floor(camera.position.y + 5); y >= Math.floor(camera.position.y - 10); y--) {
+        if (isBlockAt(Math.floor(x + dx), y, Math.floor(z + dz))) {
+          maxY = Math.max(maxY, y + 1); // Top of the block
+          break;
+        }
+      }
+    }
+  }
+  return maxY === -Infinity ? 0 : maxY;
 }
 
 // Player controls
@@ -249,9 +267,18 @@ function animate() {
       direction.applyEuler(new THREE.Euler(0, camera.rotation.y, 0));
     }
     
+    // Check if we're on ground
+    const groundHeight = getGroundHeight(camera.position.x, camera.position.z);
+    const distanceToGround = camera.position.y - (groundHeight + playerSize.y / 2);
+    onGround = distanceToGround <= groundTolerance;
+    
     // Apply gravity
     if (!onGround) {
       velocity.y -= gravity * delta;
+    } else {
+      // Snap to ground level to prevent bouncing
+      camera.position.y = groundHeight + playerSize.y / 2;
+      velocity.y = 0;
     }
     
     // Handle jumping
@@ -283,24 +310,25 @@ function animate() {
       }
     }
     
-    // Y-axis movement (gravity and jumping)
-    const newPos = camera.position.clone();
-    newPos.y += velocity.y * delta;
-    
-    if (!checkVoxelCollision(newPos, playerSize)) {
-      camera.position.y = newPos.y;
-      onGround = false;
-    } else {
-      // Collision on Y axis
-      if (velocity.y < 0) {
-        // Landing on ground
-        onGround = true;
-        velocity.y = 0;
-        // Snap to block surface
-        camera.position.y = Math.floor(camera.position.y + 0.5) + playerSize.y / 2;
+    // Y-axis movement (only when not on ground)
+    if (!onGround) {
+      const newPos = camera.position.clone();
+      newPos.y += velocity.y * delta;
+      
+      if (!checkVoxelCollision(newPos, playerSize)) {
+        camera.position.y = newPos.y;
       } else {
-        // Hit ceiling
-        velocity.y = 0;
+        // Hit something while moving up (ceiling) or down (ground)
+        if (velocity.y > 0) {
+          // Hit ceiling
+          velocity.y = 0;
+        } else {
+          // Hit ground
+          onGround = true;
+          velocity.y = 0;
+          const groundHeight = getGroundHeight(camera.position.x, camera.position.z);
+          camera.position.y = groundHeight + playerSize.y / 2;
+        }
       }
     }
     
